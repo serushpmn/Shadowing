@@ -4,10 +4,12 @@
   const QUEUE_GAP_MS = 180;
   const DEFAULT_ITEM_MS = 3500;
 
+  const languageEl = document.getElementById("language");
   const voiceEl = document.getElementById("voice");
   const formatEl = document.getElementById("format");
   const batchFormatEl = document.getElementById("batch-format");
   const textEl = document.getElementById("text");
+  const textLabelEl = document.getElementById("text-label");
   const generateBtn = document.getElementById("generate");
   const statusEl = document.getElementById("status");
   const charCountEl = document.getElementById("char-count");
@@ -20,6 +22,9 @@
   const seekEl = document.getElementById("seek");
   const currentTimeEl = document.getElementById("current-time");
   const durationEl = document.getElementById("duration");
+  const playbackSpeedEl = document.getElementById("playback-speed");
+  const loopToggle = document.getElementById("loop-toggle");
+  const themeToggle = document.getElementById("theme-toggle");
   const singleLive = document.getElementById("single-live");
   const singleLiveTitle = document.getElementById("single-live-title");
   const singleLiveMeta = document.getElementById("single-live-meta");
@@ -45,6 +50,11 @@
   const continuousAudio = document.getElementById("continuous-audio");
   const continuousPlayBtn = document.getElementById("continuous-play");
   const continuousReplayBtn = document.getElementById("continuous-replay");
+  const continuousSeekEl = document.getElementById("continuous-seek");
+  const continuousCurrentTimeEl = document.getElementById("continuous-current-time");
+  const continuousDurationEl = document.getElementById("continuous-duration");
+  const continuousSpeedEl = document.getElementById("continuous-speed");
+  const continuousLoopBtn = document.getElementById("continuous-loop");
   const continuousDownload = document.getElementById("continuous-download");
   const continuousLive = document.getElementById("continuous-live");
   const continuousLiveTitle = document.getElementById("continuous-live-title");
@@ -65,14 +75,36 @@
 
   let objectUrl = null;
   let continuousObjectUrl = null;
+  let continuousFormat = null;
   let seeking = false;
+  let continuousSeeking = false;
   let continuousBusy = false;
   let activeTextTarget = textEl;
   let entrySeq = 0;
   let etaTicker = null;
   let continuousTicker = null;
+  let voices = [];
+  let defaultVoices = {};
 
-  /** @type {{ id: string, text: string, status: string, error: string|null, blob: Blob|null, objectUrl: string|null, audioEl: HTMLAudioElement|null }[]} */
+  function applyTheme(theme) {
+    if (theme === "light" || theme === "dark") {
+      document.documentElement.dataset.theme = theme;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    const resolvedTheme =
+      theme === "light" || theme === "dark"
+        ? theme
+        : window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark"
+          : "light";
+    themeToggle.textContent = resolvedTheme === "dark" ? "Light theme" : "Dark theme";
+    themeToggle.setAttribute("aria-pressed", resolvedTheme === "dark" ? "true" : "false");
+  }
+
+  applyTheme(localStorage.getItem("shadowing-theme"));
+
+  /** @type {{ id: string, title: string|null, text: string, status: string, error: string|null, blob: Blob|null, objectUrl: string|null, format: string|null, audioEl: HTMLAudioElement|null }[]} */
   let batchItems = [];
 
   const queueState = {
@@ -181,6 +213,7 @@
       URL.revokeObjectURL(item.objectUrl);
       item.objectUrl = null;
     }
+    item.format = null;
   }
 
   function revokeAllBatchUrls() {
@@ -194,6 +227,7 @@
       URL.revokeObjectURL(continuousObjectUrl);
       continuousObjectUrl = null;
     }
+    continuousFormat = null;
   }
 
   function stopEtaTicker() {
@@ -233,18 +267,64 @@
     durationEl.textContent = formatClock(audioEl.duration || 0);
   }
 
+  function syncContinuousProgress() {
+    if (!continuousSeeking) {
+      continuousSeekEl.value = String(continuousAudio.currentTime || 0);
+    }
+    continuousCurrentTimeEl.textContent = formatClock(continuousAudio.currentTime || 0);
+    continuousDurationEl.textContent = formatClock(continuousAudio.duration || 0);
+  }
+
+  function updateInputLanguage() {
+    const language = languageEl.value;
+    const isGerman = language === "de";
+    const htmlLanguage = isGerman ? "de" : "en";
+    textEl.lang = htmlLanguage;
+    batchPasteEl.lang = htmlLanguage;
+    batchEntriesEl.querySelectorAll("textarea").forEach((area) => {
+      area.lang = htmlLanguage;
+      area.placeholder = isGerman ? "Text für diesen Eintrag" : "Text for this entry";
+    });
+    textLabelEl.textContent = isGerman ? "Zu sprechender Text" : "Text to speak";
+    textEl.placeholder = isGerman
+      ? "Text eingeben. Cursor an die gewünschte Stelle setzen und eine Pause einfügen."
+      : "Type a sentence. Place the cursor where you want silence, then add a pause.";
+  }
+
+  function populateVoices() {
+    const language = languageEl.value;
+    const languageVoices = voices.filter((voice) =>
+      voice.locale.startsWith(language === "de" ? "de-" : "en-"),
+    );
+    const savedVoice = localStorage.getItem(`shadowing-voice-${language}`);
+    const preferredVoice =
+      defaultVoices[language] ||
+      (language === "en" ? "en-US-AvaMultilingualNeural" : "");
+    voiceEl.innerHTML = "";
+    for (const voice of languageVoices) {
+      const option = document.createElement("option");
+      option.value = voice.id;
+      const engineLabel = voice.engine === "pocket" ? "Offline" : "Online";
+      option.textContent = `${voice.label} · ${engineLabel}`;
+      voiceEl.appendChild(option);
+    }
+    voiceEl.value = languageVoices.some((voice) => voice.id === savedVoice)
+      ? savedVoice
+      : languageVoices.some((voice) => voice.id === preferredVoice)
+        ? preferredVoice
+        : languageVoices[0]?.id || "";
+    if (voiceEl.value) {
+      localStorage.setItem(`shadowing-voice-${language}`, voiceEl.value);
+    }
+  }
+
   async function loadVoices() {
     const response = await fetch("/api/voices");
     if (!response.ok) throw new Error("Could not load voices.");
     const data = await response.json();
-    voiceEl.innerHTML = "";
-    for (const voice of data.voices) {
-      const option = document.createElement("option");
-      option.value = voice.id;
-      option.textContent = voice.label;
-      if (voice.id === data.default) option.selected = true;
-      voiceEl.appendChild(option);
-    }
+    voices = data.voices;
+    defaultVoices = data.defaults || { en: data.default };
+    populateVoices();
   }
 
   async function requestSpeech(text, format) {
@@ -347,12 +427,13 @@
         .filter(Boolean);
     }
 
-    const numberedMatches = text.match(/^\s*\d+[.)]\s+/gm) || [];
-    if (numberedMatches.length >= 2) {
-      return text
-        .split(/(?:^|\n)\s*\d+[.)]\s+/)
-        .map((part) => part.trim())
-        .filter(Boolean);
+    const nonEmptyLines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+    const numberedLines = nonEmptyLines.map((line) => line.match(/^(\d+)[.)]\s+(.+)$/));
+    if (
+      numberedLines.length >= 2 &&
+      numberedLines.every((match, index) => match && Number(match[1]) === index + 1)
+    ) {
+      return numberedLines.map((match) => match[2].trim());
     }
 
     if (/\n\s*\n/.test(text)) {
@@ -440,6 +521,7 @@
       error: null,
       blob: null,
       objectUrl: null,
+      format: null,
       audioEl: null,
     };
   }
@@ -584,7 +666,8 @@
       area.rows = 2;
       area.maxLength = MAX_ITEM_CHARS;
       area.value = item.text;
-      area.placeholder = "English text for this entry";
+      area.lang = languageEl.value;
+      area.placeholder = languageEl.value === "de" ? "Text für diesen Eintrag" : "Text for this entry";
       area.disabled = queueState.running && item.status === "processing";
       area.addEventListener("focus", () => {
         activeTextTarget = area;
@@ -745,7 +828,7 @@
         downloadBtn.download = filenameForItem(
           item,
           index,
-          batchFormatEl.value === "wav" ? "wav" : "mp3",
+          item.format === "wav" ? "wav" : "mp3",
         );
         downloadBtn.textContent = "Download";
 
@@ -859,6 +942,8 @@
 
     const previousBlob = item.blob;
     const previousUrl = item.objectUrl;
+    const previousFormat = item.format;
+    const outputFormat = batchFormatEl.value;
     item.status = "processing";
     item.error = null;
     queueState.activeId = item.id;
@@ -871,12 +956,13 @@
     try {
       const blob =
         lines.length > 1
-          ? await requestCombinedSpeech(lines, batchFormatEl.value, gapSeconds)
-          : await requestSpeech(text, batchFormatEl.value);
+          ? await requestCombinedSpeech(lines, outputFormat, gapSeconds)
+          : await requestSpeech(text, outputFormat);
       recordSample(performance.now() - started + QUEUE_GAP_MS);
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       item.blob = blob;
       item.objectUrl = URL.createObjectURL(blob);
+      item.format = outputFormat;
       item.status = "completed";
       item.error = null;
       queueState.doneInRun += 1;
@@ -886,12 +972,14 @@
       if (previousBlob) {
         item.blob = previousBlob;
         item.objectUrl = previousUrl;
+        item.format = previousFormat;
         item.status = "completed";
         item.error = null;
         setBatchStatus(`${message} Previous audio was kept.`, true);
       } else {
         item.blob = null;
         item.objectUrl = null;
+        item.format = null;
         item.status = "failed";
         item.error = message;
         queueState.doneInRun += 1;
@@ -987,10 +1075,10 @@
       return;
     }
 
-    const extension = batchFormatEl.value === "wav" ? "wav" : "mp3";
     const files = [];
     const usedNames = new Set();
     for (const { item, index } of completed) {
+      const extension = item.format === "wav" ? "wav" : "mp3";
       const buffer = new Uint8Array(await item.blob.arrayBuffer());
       let name = filenameForItem(item, index, extension);
       if (usedNames.has(name)) {
@@ -1066,39 +1154,14 @@
       batchEtaEl.textContent = formatDuration(left);
     }, 200);
 
-    const controller = new AbortController();
-    const timeoutMs = Math.max(120000, texts.length * 45000);
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
     try {
-      const response = await fetch("/api/speak-combined", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          texts,
-          gap_seconds: gapSeconds,
-          voice: voiceEl.value,
-          format: batchFormatEl.value,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        let detail = "Combined speech generation failed.";
-        try {
-          const err = await response.json();
-          detail = err.detail || detail;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(detail);
-      }
-
-      const blob = await response.blob();
+      const outputFormat = batchFormatEl.value;
+      const blob = await requestCombinedSpeech(texts, outputFormat, gapSeconds);
       revokeContinuousUrl();
       continuousObjectUrl = URL.createObjectURL(blob);
+      continuousFormat = outputFormat;
 
-      const extension = batchFormatEl.value === "wav" ? "wav" : "mp3";
+      const extension = continuousFormat === "wav" ? "wav" : "mp3";
       continuousAudio.src = continuousObjectUrl;
       continuousDownload.href = continuousObjectUrl;
       continuousDownload.download = `shadowing_continuous.${extension}`;
@@ -1114,13 +1177,8 @@
       );
     } catch (error) {
       continuousLive.hidden = true;
-      if (error.name === "AbortError") {
-        setBatchStatus("Timed out while generating the continuous file.", true);
-      } else {
-        setBatchStatus(error.message || "Continuous generation failed.", true);
-      }
+      setBatchStatus(error.message || "Continuous generation failed.", true);
     } finally {
-      clearTimeout(timeout);
       stopContinuousTicker();
       continuousBusy = false;
       updateBatchProgress();
@@ -1133,7 +1191,12 @@
   async function generateSingle() {
     const text = textEl.value.trim();
     if (!text) {
-      setStatus("Enter some English text first.", true);
+      setStatus(
+        languageEl.value === "de"
+          ? "Bitte geben Sie zuerst einen Text ein."
+          : "Enter some text first.",
+        true,
+      );
       textEl.focus();
       return;
     }
@@ -1203,6 +1266,15 @@
   batchPasteEl.addEventListener("focus", () => {
     activeTextTarget = batchPasteEl;
   });
+  languageEl.addEventListener("change", () => {
+    updateInputLanguage();
+    populateVoices();
+  });
+  voiceEl.addEventListener("change", () => {
+    if (voiceEl.value) {
+      localStorage.setItem(`shadowing-voice-${languageEl.value}`, voiceEl.value);
+    }
+  });
 
   document.querySelectorAll(".pause-btn").forEach((button) => {
     button.addEventListener("click", () => {
@@ -1212,6 +1284,45 @@
   });
 
   generateBtn.addEventListener("click", generateSingle);
+  themeToggle.addEventListener("click", () => {
+    const currentTheme =
+      document.documentElement.dataset.theme ||
+      (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const nextTheme = currentTheme === "dark" ? "light" : "dark";
+    localStorage.setItem("shadowing-theme", nextTheme);
+    applyTheme(nextTheme);
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (!localStorage.getItem("shadowing-theme")) applyTheme("system");
+  });
+  playbackSpeedEl.addEventListener("change", () => {
+    audioEl.preservesPitch = true;
+    audioEl.playbackRate = Number(playbackSpeedEl.value);
+  });
+  continuousSpeedEl.addEventListener("change", () => {
+    continuousAudio.preservesPitch = true;
+    continuousAudio.playbackRate = Number(continuousSpeedEl.value);
+  });
+  loopToggle.addEventListener("click", () => {
+    audioEl.loop = !audioEl.loop;
+    loopToggle.textContent = audioEl.loop ? "Loop on" : "Loop off";
+    loopToggle.setAttribute("aria-pressed", audioEl.loop ? "true" : "false");
+  });
+  continuousLoopBtn.addEventListener("click", () => {
+    continuousAudio.loop = !continuousAudio.loop;
+    continuousLoopBtn.textContent = continuousAudio.loop ? "Loop on" : "Loop off";
+    continuousLoopBtn.setAttribute("aria-pressed", continuousAudio.loop ? "true" : "false");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || (!event.ctrlKey && !event.metaKey) || event.isComposing) return;
+    event.preventDefault();
+    if (panelSingle.hidden) {
+      if (batchItems.length === 0) organizeFromPaste();
+      if (batchItems.length > 0) batchGenerateBtn.click();
+    } else if (!generateBtn.disabled) {
+      generateSingle();
+    }
+  });
   batchOrganizeBtn.addEventListener("click", organizeFromPaste);
   batchAddEntryBtn.addEventListener("click", addEmptyEntry);
   batchClearBtn.addEventListener("click", clearBatch);
@@ -1274,6 +1385,22 @@
   continuousAudio.addEventListener("play", syncContinuousTransport);
   continuousAudio.addEventListener("pause", syncContinuousTransport);
   continuousAudio.addEventListener("ended", syncContinuousTransport);
+  continuousAudio.addEventListener("loadedmetadata", () => {
+    continuousSeekEl.max = String(continuousAudio.duration || 0);
+    continuousAudio.preservesPitch = true;
+    continuousAudio.playbackRate = Number(continuousSpeedEl.value);
+    syncContinuousProgress();
+  });
+  continuousAudio.addEventListener("timeupdate", syncContinuousProgress);
+  continuousSeekEl.addEventListener("input", () => {
+    continuousSeeking = true;
+    continuousCurrentTimeEl.textContent = formatClock(Number(continuousSeekEl.value));
+  });
+  continuousSeekEl.addEventListener("change", () => {
+    continuousAudio.currentTime = Number(continuousSeekEl.value);
+    continuousSeeking = false;
+    syncContinuousProgress();
+  });
 
   batchRetryFailedBtn.addEventListener("click", () => {
     const failedIds = new Set(
@@ -1333,6 +1460,8 @@
 
   audioEl.addEventListener("loadedmetadata", () => {
     seekEl.max = String(audioEl.duration || 0);
+    audioEl.preservesPitch = true;
+    audioEl.playbackRate = Number(playbackSpeedEl.value);
     syncProgress();
     syncTransport();
   });
@@ -1351,6 +1480,7 @@
   });
 
   updateCharCount();
+  updateInputLanguage();
   updateDetectCount();
   renderEntries();
   renderResults();

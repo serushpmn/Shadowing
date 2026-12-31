@@ -1,4 +1,4 @@
-"""Text-to-speech with embedded pause markers using Microsoft Edge neural voices."""
+"""Text-to-speech with shared pause stitching and audio encoding."""
 
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-import edge_tts
 import imageio_ffmpeg
+
+from engines import pocket
+from engines.edge import synthesize_pcm as synthesize_edge_pcm
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -31,46 +33,123 @@ VOICES: list[dict[str, str]] = [
         "id": "en-US-AvaMultilingualNeural",
         "label": "Ava — American, natural",
         "locale": "en-US",
+        "engine": "edge",
     },
     {
         "id": "en-US-AndrewMultilingualNeural",
         "label": "Andrew — American, warm",
         "locale": "en-US",
+        "engine": "edge",
     },
     {
         "id": "en-US-EmmaMultilingualNeural",
         "label": "Emma — American, clear",
         "locale": "en-US",
+        "engine": "edge",
     },
     {
         "id": "en-US-BrianMultilingualNeural",
         "label": "Brian — American, casual",
         "locale": "en-US",
+        "engine": "edge",
     },
     {
         "id": "en-US-JennyNeural",
         "label": "Jenny — American, friendly",
         "locale": "en-US",
+        "engine": "edge",
     },
     {
         "id": "en-GB-SoniaNeural",
         "label": "Sonia — British, clear",
         "locale": "en-GB",
+        "engine": "edge",
     },
     {
         "id": "en-GB-RyanNeural",
         "label": "Ryan — British, warm",
         "locale": "en-GB",
+        "engine": "edge",
     },
     {
         "id": "en-GB-LibbyNeural",
         "label": "Libby — British, friendly",
         "locale": "en-GB",
+        "engine": "edge",
+    },
+    {
+        "id": "de-DE-TanjaNeural",
+        "label": "Tanja — Germany",
+        "locale": "de-DE",
+        "engine": "edge",
+    },
+    {
+        "id": "de-DE-ChristophNeural",
+        "label": "Christoph — Germany",
+        "locale": "de-DE",
+        "engine": "edge",
+    },
+    {
+        "id": "de-AT-IngridNeural",
+        "label": "Ingrid — Austria",
+        "locale": "de-AT",
+        "engine": "edge",
+    },
+    {
+        "id": "de-AT-JonasNeural",
+        "label": "Jonas — Austria",
+        "locale": "de-AT",
+        "engine": "edge",
+    },
+    {
+        "id": "de-CH-LeniNeural",
+        "label": "Leni — Switzerland",
+        "locale": "de-CH",
+        "engine": "edge",
+    },
+    {
+        "id": "de-CH-JanNeural",
+        "label": "Jan — Switzerland",
+        "locale": "de-CH",
+        "engine": "edge",
+    },
+    {
+        "id": "pocket-en-alba",
+        "label": "Alba — English",
+        "locale": "en-GB",
+        "engine": "pocket",
+    },
+    {
+        "id": "pocket-de-juergen",
+        "label": "Jürgen — German",
+        "locale": "de-DE",
+        "engine": "pocket",
+    },
+    {
+        "id": "pocket-de-juergen-24l",
+        "label": "Jürgen — Higher quality, slower",
+        "locale": "de-DE",
+        "engine": "pocket",
     },
 ]
 
 VOICE_IDS = {voice["id"] for voice in VOICES}
 DEFAULT_VOICE = "en-US-AvaMultilingualNeural"
+DEFAULT_VOICES = {
+    "en": DEFAULT_VOICE,
+    "de": "de-DE-TanjaNeural",
+}
+
+VOICE_BY_ID = {voice["id"]: voice for voice in VOICES}
+
+
+def available_voices() -> list[dict[str, str]]:
+    pocket_available = pocket.is_available()
+    return [
+        voice
+        for voice in VOICES
+        if voice["engine"] != "pocket" or pocket_available
+    ]
 
 
 @dataclass(frozen=True)
@@ -79,7 +158,7 @@ class Segment:
     value: str | float
 
 
-def parse_segments(text: str) -> list[Segment]:
+def parse_segments(text: str, language: str = "en") -> list[Segment]:
     """Split input into spoken text segments and pause durations (seconds)."""
     segments: list[Segment] = []
     last = 0
@@ -101,58 +180,11 @@ def parse_segments(text: str) -> list[Segment]:
         segments.append(Segment("text", trailing.strip()))
 
     if not any(segment.kind == "text" for segment in segments):
-        raise ValueError("Enter some English text to speak.")
+        if language == "de":
+            raise ValueError("Geben Sie einen Text zum Sprechen ein.")
+        raise ValueError("Enter text to speak.")
 
     return segments
-
-
-async def synthesize_mp3(text: str, voice: str) -> bytes:
-    communicate = edge_tts.Communicate(text, voice)
-    buffer = bytearray()
-    async for chunk in communicate.stream():
-        if chunk["type"] == "audio":
-            buffer.extend(chunk["data"])
-    if not buffer:
-        raise RuntimeError("No audio was returned by the speech engine.")
-    return bytes(buffer)
-
-
-def _mp3_to_pcm(mp3_bytes: bytes) -> bytes:
-    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as src:
-        src.write(mp3_bytes)
-        src_path = src.name
-    wav_path = src_path + ".wav"
-
-    try:
-        result = subprocess.run(
-            [
-                FFMPEG,
-                "-y",
-                "-i",
-                src_path,
-                "-acodec",
-                "pcm_s16le",
-                "-ar",
-                str(SAMPLE_RATE),
-                "-ac",
-                str(CHANNELS),
-                wav_path,
-            ],
-            check=False,
-            capture_output=True,
-        )
-        if result.returncode != 0:
-            detail = result.stderr.decode("utf-8", errors="replace")[-400:]
-            raise RuntimeError(f"Failed to decode speech audio. {detail}")
-
-        with wave.open(wav_path, "rb") as wav_file:
-            return wav_file.readframes(wav_file.getnframes())
-    finally:
-        for path in (src_path, wav_path):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
 
 
 def _silence_pcm(duration_s: float) -> bytes:
@@ -215,30 +247,40 @@ def _validate_voice_and_format(voice: str, output_format: str) -> str:
 
 async def text_to_pcm(text: str, voice: str) -> bytes:
     """Synthesize one text (including inline pause markers) to PCM bytes."""
-    segments = parse_segments(text)
+    voice_config = VOICE_BY_ID.get(voice)
+    if voice_config is None:
+        raise ValueError("Unknown voice selected.")
+    language = "de" if voice_config["locale"].startswith("de-") else "en"
+    segments = parse_segments(text, language)
     pcm_parts: list[bytes] = []
 
     text_indices = [i for i, segment in enumerate(segments) if segment.kind == "text"]
+    if voice_config["engine"] == "edge":
+        synthesize_pcm = synthesize_edge_pcm
+    elif voice_config["engine"] == "pocket":
+        synthesize_pcm = pocket.synthesize_pcm
+    else:
+        raise RuntimeError(f"Unsupported speech engine: {voice_config['engine']}")
     tasks = [
-        synthesize_mp3(str(segments[index].value), voice) for index in text_indices
+        synthesize_pcm(str(segments[index].value), voice) for index in text_indices
     ]
-    mp3_parts = await asyncio.gather(*tasks)
-    mp3_by_index = dict(zip(text_indices, mp3_parts, strict=True))
+    synthesized_parts = await asyncio.gather(*tasks)
+    pcm_by_index = dict(zip(text_indices, synthesized_parts, strict=True))
 
     for index, segment in enumerate(segments):
         if segment.kind == "pause":
             pcm_parts.append(_silence_pcm(float(segment.value)))
             continue
-        pcm_parts.append(_mp3_to_pcm(mp3_by_index[index]))
+        pcm_parts.append(pcm_by_index[index])
 
     return b"".join(pcm_parts)
 
 
-def _encode_pcm(pcm: bytes, fmt: str) -> tuple[bytes, str]:
+async def _encode_pcm(pcm: bytes, fmt: str) -> tuple[bytes, str]:
     wav_bytes = _pcm_to_wav(pcm)
     if fmt == "wav":
         return wav_bytes, "audio/wav"
-    return _wav_to_mp3(wav_bytes), "audio/mpeg"
+    return await asyncio.to_thread(_wav_to_mp3, wav_bytes), "audio/mpeg"
 
 
 async def generate_speech(
@@ -252,7 +294,7 @@ async def generate_speech(
     """
     fmt = _validate_voice_and_format(voice, output_format)
     pcm = await text_to_pcm(text, voice)
-    return _encode_pcm(pcm, fmt)
+    return await _encode_pcm(pcm, fmt)
 
 
 async def generate_combined_speech(
@@ -270,7 +312,9 @@ async def generate_combined_speech(
 
     cleaned = [text.strip() for text in texts if text and text.strip()]
     if not cleaned:
-        raise ValueError("Enter at least one English text.")
+        if voice.startswith("de-"):
+            raise ValueError("Geben Sie mindestens einen Text ein.")
+        raise ValueError("Enter at least one text.")
     if len(cleaned) > 100:
         raise ValueError("Combined file supports at most 100 texts.")
     if gap_seconds < 0 or gap_seconds > 60:
@@ -288,4 +332,4 @@ async def generate_combined_speech(
         if index < len(cleaned) - 1:
             await asyncio.sleep(0.15)
 
-    return _encode_pcm(b"".join(pcm_parts), fmt)
+    return await _encode_pcm(b"".join(pcm_parts), fmt)

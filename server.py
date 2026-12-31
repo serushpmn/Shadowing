@@ -9,7 +9,13 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from tts_engine import DEFAULT_VOICE, VOICES, generate_combined_speech, generate_speech
+from tts_engine import (
+    DEFAULT_VOICE,
+    DEFAULT_VOICES,
+    available_voices,
+    generate_combined_speech,
+    generate_speech,
+)
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -44,7 +50,11 @@ def _audio_response(audio: bytes, media_type: str, filename_stem: str) -> Respon
 
 @app.get("/api/voices")
 async def list_voices() -> dict:
-    return {"voices": VOICES, "default": DEFAULT_VOICE}
+    return {
+        "voices": available_voices(),
+        "default": DEFAULT_VOICE,
+        "defaults": DEFAULT_VOICES,
+    }
 
 
 @app.post("/api/speak")
