@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Shadowing — English Text to Speech</title>
+    <meta
+      name="description"
+      content="Convert short English texts into clear, natural speech with precise custom pauses."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Manrope:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="atmosphere" aria-hidden="true"></div>
+
+    <main class="shell">
+      <header class="brand">
+        <div class="brand-row">
+          <p class="brand-mark">Shadowing</p>
+          <div class="mode-tabs" role="tablist" aria-label="Mode">
+            <button type="button" class="mode-tab is-active" role="tab" id="tab-single" aria-selected="true" aria-controls="panel-single" data-mode="single">
+              Single
+            </button>
+            <button type="button" class="mode-tab" role="tab" id="tab-batch" aria-selected="false" aria-controls="panel-batch" data-mode="batch">
+              Batch
+            </button>
+          </div>
+        </div>
+        <p class="tagline">Short English text → natural speech, with exact pauses.</p>
+      </header>
+
+      <section class="workspace" aria-label="Text to speech">
+        <div class="top-bar">
+          <div class="controls-grid shared-controls">
+            <div class="control">
+              <label class="field-label" for="voice">Voice</label>
+              <select id="voice"></select>
+            </div>
+
+            <div class="control">
+              <span class="field-label" id="pause-label">Insert pause</span>
+              <div class="pause-row" role="group" aria-labelledby="pause-label">
+                <button type="button" class="pause-btn" data-pause="0.4">0.4s</button>
+                <button type="button" class="pause-btn" data-pause="1">1s</button>
+                <button type="button" class="pause-btn" data-pause="2">2s</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-single" class="mode-panel" role="tabpanel" aria-labelledby="tab-single">
+          <label class="field-label" for="text">English text</label>
+          <textarea
+            id="text"
+            rows="5"
+            maxlength="4000"
+            placeholder="Type one or two sentences. Place the cursor where you want silence, then tap a pause button."
+            spellcheck="true"
+          ></textarea>
+          <div class="meta-row">
+            <span id="char-count">0 / 4000</span>
+            <span class="hint">Pause markers look like <code>[pause:1s]</code></span>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="generate" class="primary">
+              <span class="btn-label">Generate audio</span>
+              <span class="btn-spinner" aria-hidden="true"></span>
+            </button>
+            <label class="format-toggle">
+              <span>Download as</span>
+              <select id="format" aria-label="Download format">
+                <option value="mp3" selected>MP3</option>
+                <option value="wav">WAV</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="single-live" class="live-status" hidden>
+            <div class="live-pulse" aria-hidden="true"></div>
+            <div class="live-copy">
+              <strong id="single-live-title">Generating…</strong>
+              <span id="single-live-meta">Estimating time…</span>
+            </div>
+            <div class="mini-track" aria-hidden="true">
+              <div id="single-live-bar" class="mini-bar is-indeterminate"></div>
+            </div>
+          </div>
+
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+
+          <div id="player-panel" class="player-panel" hidden>
+            <audio id="audio" preload="metadata"></audio>
+
+            <div class="transport" role="group" aria-label="Playback controls">
+              <button type="button" id="play-pause" class="transport-btn">Play</button>
+              <button type="button" id="stop" class="transport-btn" disabled>Stop</button>
+              <button type="button" id="replay" class="transport-btn" disabled>Replay</button>
+              <a id="download" class="transport-btn download" download="shadowing.mp3">Download</a>
+            </div>
+
+            <div class="progress-wrap">
+              <input
+                id="seek"
+                type="range"
+                min="0"
+                max="0"
+                value="0"
+                step="0.01"
+                aria-label="Seek"
+              />
+              <div class="time-row">
+                <span id="current-time">0:00</span>
+                <span id="duration">0:00</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-batch" class="mode-panel batch-panel" role="tabpanel" aria-labelledby="tab-batch" hidden>
+          <div class="batch-layout">
+            <div class="batch-col batch-col-input">
+              <div class="panel-block">
+                <label class="field-label" for="batch-paste">Paste multiple texts</label>
+                <textarea
+                  id="batch-paste"
+                  rows="4"
+                  maxlength="120000"
+                  placeholder="Paste Sample 17 / Sample 18 blocks, or separate texts with blank lines, 1. 2. 3., or ---"
+                  spellcheck="true"
+                ></textarea>
+                <div class="meta-row">
+                  <span id="batch-detect-count">0 texts detected</span>
+                  <span class="hint"><code>Sample 17</code>, blank lines, <code>1.</code>, or <code>---</code></span>
+                </div>
+                <div class="action-row batch-prep-row">
+                  <button type="button" id="batch-organize" class="secondary">Organize</button>
+                  <button type="button" id="batch-add-entry" class="secondary">Add</button>
+                  <button type="button" id="batch-clear" class="secondary">Clear</button>
+                </div>
+              </div>
+
+              <div class="panel-block entries-block">
+                <div class="batch-preview-head">
+                  <span class="field-label">Entries</span>
+                  <span id="batch-entry-count" class="batch-count">0</span>
+                </div>
+                <div id="batch-entries" class="batch-entries" aria-live="polite"></div>
+              </div>
+            </div>
+
+            <div class="batch-col batch-col-rail">
+              <div class="panel-block status-hub" id="status-hub">
+                <div class="status-hub-top">
+                  <div class="live-pulse" id="batch-pulse" aria-hidden="true"></div>
+                  <div>
+                    <p class="status-hub-title" id="batch-progress-state">Idle</p>
+                    <p class="status-hub-sub" id="batch-current-label">Ready when you are</p>
+                  </div>
+                </div>
+
+                <div class="batch-progress" aria-live="polite">
+                  <div class="batch-progress-top">
+                    <span id="batch-progress-label">0 / 0 completed</span>
+                    <span id="batch-progress-pct">0%</span>
+                  </div>
+                  <div class="batch-progress-track" aria-hidden="true">
+                    <div id="batch-progress-bar" class="batch-progress-bar"></div>
+                  </div>
+                </div>
+
+                <div class="eta-grid" aria-live="polite">
+                  <div class="eta-card">
+                    <span class="eta-label">Elapsed</span>
+                    <strong id="batch-elapsed">0:00</strong>
+                  </div>
+                  <div class="eta-card">
+                    <span class="eta-label">ETA left</span>
+                    <strong id="batch-eta">—</strong>
+                  </div>
+                  <div class="eta-card">
+                    <span class="eta-label">Avg / item</span>
+                    <strong id="batch-avg">~3.5s</strong>
+                  </div>
+                  <div class="eta-card">
+                    <span class="eta-label">Remaining</span>
+                    <strong id="batch-remaining">0</strong>
+                  </div>
+                </div>
+
+                <p id="batch-status" class="status" role="status"></p>
+
+                <div class="action-row batch-actions">
+                  <button type="button" id="batch-generate" class="primary">
+                    <span class="btn-label">Generate All</span>
+                    <span class="btn-spinner" aria-hidden="true"></span>
+                  </button>
+                  <button type="button" id="batch-pause" class="secondary" disabled>Pause</button>
+                  <button type="button" id="batch-cancel" class="secondary" disabled>Cancel</button>
+                  <label class="format-toggle">
+                    <span>Format</span>
+                    <select id="batch-format" aria-label="Batch download format">
+                      <option value="mp3" selected>MP3</option>
+                      <option value="wav">WAV</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="action-row batch-download-row">
+                  <button type="button" id="batch-download-all" class="secondary" disabled>Download ZIP</button>
+                  <button type="button" id="batch-retry-failed" class="secondary" disabled>Retry failed</button>
+                </div>
+              </div>
+
+              <div class="panel-block continuous-panel">
+                <div class="continuous-head">
+                  <span class="field-label">One complete file</span>
+                  <span class="hint">Line → pause → next</span>
+                </div>
+                <div class="action-row continuous-row">
+                  <label class="format-toggle" for="batch-gap">
+                    <span>Gap</span>
+                    <select id="batch-gap" aria-label="Pause between lines">
+                      <option value="1">1s</option>
+                      <option value="2">2s</option>
+                      <option value="3">3s</option>
+                      <option value="5" selected>5s</option>
+                      <option value="8">8s</option>
+                      <option value="10">10s</option>
+                    </select>
+                  </label>
+                  <button type="button" id="batch-continuous" class="primary" disabled>
+                    <span class="btn-label">One file</span>
+                    <span class="btn-spinner" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <div id="continuous-live" class="live-status compact" hidden>
+                  <div class="live-pulse" aria-hidden="true"></div>
+                  <div class="live-copy">
+                    <strong id="continuous-live-title">Building file…</strong>
+                    <span id="continuous-live-meta">Estimating…</span>
+                  </div>
+                  <div class="mini-track" aria-hidden="true">
+                    <div id="continuous-live-bar" class="mini-bar"></div>
+                  </div>
+                </div>
+                <div id="continuous-player" class="player-panel continuous-player" hidden>
+                  <audio id="continuous-audio" preload="metadata"></audio>
+                  <div class="transport" role="group" aria-label="Continuous file playback">
+                    <button type="button" id="continuous-play" class="transport-btn">Play</button>
+                    <button type="button" id="continuous-replay" class="transport-btn">Replay</button>
+                    <a id="continuous-download" class="transport-btn download" download="shadowing_continuous.mp3">Download</a>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel-block results-block">
+                <div class="batch-preview-head">
+                  <span class="field-label">Results</span>
+                </div>
+                <div id="batch-results" class="batch-results"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/static/zip.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
